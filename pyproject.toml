@@ -102,7 +102,7 @@ files = ["src/inspect_robots_so101"]
 # torch / lerobot are lazily imported behind pragma'd seams and are not test deps;
 # silence mypy's missing-import errors for them (mirrors inspect-robots-isaacsim).
 [[tool.mypy.overrides]]
-module = ["torch.*", "lerobot.*"]
+module = ["torch.*", "lerobot.*", "huggingface_hub.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
