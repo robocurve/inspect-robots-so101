@@ -10,6 +10,11 @@ This is the "is it safe to move?" one-liner: a green preflight means dims, contr
 mode, cameras, and state keys all line up. (Absolute-vs-delta joint behavior is
 *not* checkable here — see the README; use ``--dry-run`` plus a single jog to
 confirm on hardware.)
+
+``--checkpoint <dir-or-hub-id>`` also reads that checkpoint's processor files and
+fails when its normalization statistics would silently not apply (see
+:mod:`inspect_robots_so101.normalization`). It reads JSON and a safetensors header;
+it still loads no model.
 """
 
 from __future__ import annotations
@@ -18,15 +23,17 @@ import argparse
 import json
 from collections.abc import Callable
 
-from inspect_robots.compat import CompatibilityReport, check_compatibility
+from inspect_robots.compat import CompatibilityReport, CompatIssue, check_compatibility
 from inspect_robots.registry import resolve
 from inspect_robots.task import Task
 
 from inspect_robots_so101.config import LeRobotPolicyConfig, SOArmConfig
 from inspect_robots_so101.embodiment import SOArmEmbodiment
+from inspect_robots_so101.normalization import check_normalization
 from inspect_robots_so101.policy import LeRobotPolicy
 
 CheckFn = Callable[..., CompatibilityReport]
+NormFn = Callable[[str], list[CompatIssue]]
 
 
 def build(
@@ -43,12 +50,20 @@ def run_preflight(
     policy: LeRobotPolicy | None = None,
     embodiment: SOArmEmbodiment | None = None,
     check: CheckFn = check_compatibility,
+    checkpoint: str | None = None,
+    normalization: NormFn = check_normalization,
 ) -> CompatibilityReport:
-    """Return the compatibility report for the SO-ARM + LeRobot pairing."""
+    """Return the compatibility report for the SO-ARM + LeRobot pairing.
+
+    With ``checkpoint``, the report also carries that checkpoint's normalization issues.
+    """
     pol = policy if policy is not None else LeRobotPolicy()
     emb = embodiment if embodiment is not None else SOArmEmbodiment()
     task: Task | None = resolve("task", task_name) if task_name else None
-    return check(pol, emb, task)
+    report = check(pol, emb, task)
+    if checkpoint is not None:
+        report.issues.extend(normalization(checkpoint))
+    return report
 
 
 def _format_human(report: CompatibilityReport, *, dry_run: bool) -> str:
@@ -72,12 +87,17 @@ def main(argv: list[str] | None = None, *, run: CheckFn | None = None) -> int:
     parser.add_argument(
         "--task", default=None, help="optional task name to check scene realizability"
     )
+    parser.add_argument(
+        "--checkpoint",
+        default=None,
+        help="a LeRobot checkpoint (directory or Hub id) whose normalization files to check",
+    )
     parser.add_argument("--json", action="store_true", help="emit the report as JSON")
     parser.add_argument("--dry-run", action="store_true", help="affirm no motion will be commanded")
     args = parser.parse_args(argv)
 
     run_fn: Callable[..., CompatibilityReport] = run if run is not None else run_preflight
-    report = run_fn(args.task)
+    report = run_fn(args.task, checkpoint=args.checkpoint)
 
     if args.json:
         payload = {
