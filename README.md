@@ -64,11 +64,21 @@ public `lerobot/smolvla_base`, or your own ACT/π0 checkpoint on the Hub or a pa
 inspect-robots-so101-preflight                          # dims/semantics/cameras/state
 inspect-robots-so101-preflight --task cubepick-reach    # + scene realizability
 inspect-robots-so101-preflight --dry-run                # affirm no motion
+inspect-robots-so101-preflight --checkpoint me/my_policy  # + the checkpoint's normalization
 ```
 
 A green preflight means action dim (6), control mode (`joint_pos`), cameras, and
 state keys all line up. It does not prove the joint values are interpreted the
 same way (see *Safety* below).
+
+`--checkpoint` (a local `pretrained_model` directory or a Hub id) also reads the
+checkpoint's two processor JSONs and the safetensors header each points at, and
+errors when the normalization statistics would silently not apply. LeRobot looks
+`action.mean` up as feature `action` and passes the tensor through unchanged when
+it is absent ([huggingface/lerobot#4415](https://github.com/huggingface/lerobot/issues/4415)),
+so a checkpoint whose statistics sit under other keys (`lerobot/smolvla_base` keeps
+them under `so100.buffer.action.*`) drives the arm with normalized values and no
+error. It loads no model; a Hub id needs `huggingface_hub` (the `lerobot` extra).
 
 ## Calibrate first (once, with lerobot)
 
