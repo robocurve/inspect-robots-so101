@@ -126,6 +126,10 @@ class SOArmConfig(_FromKwargs):
             raise ValueError(
                 f"max_relative_target must be positive and finite, got {self.max_relative_target}"
             )
+        if self.max_relative_target is not None:
+            # The CLI parses `-E max_relative_target=10` as an int, which LeRobot's
+            # ensure_safe_goal_position rejects with a bare TypeError on first motion.
+            object.__setattr__(self, "max_relative_target", float(self.max_relative_target))
         if self.robot_type not in VALID_ROBOT_TYPES:
             raise ValueError(
                 f"robot_type must be one of {VALID_ROBOT_TYPES}, got {self.robot_type!r}"

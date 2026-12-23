@@ -124,6 +124,11 @@ def test_soarm_rejects_home_pose_without_slew_limit() -> None:
         SOArmConfig(home_pose=(0.0,) * 6)
 
 
+def test_soarm_max_relative_target_accepts_cli_int() -> None:
+    cfg = SOArmConfig.from_kwargs(max_relative_target=10)
+    assert type(cfg.max_relative_target) is float
+
+
 def test_soarm_rejects_invalid_max_relative_target() -> None:
     with pytest.raises(ValueError, match="max_relative_target must be positive and finite"):
         SOArmConfig(max_relative_target=0.0)
