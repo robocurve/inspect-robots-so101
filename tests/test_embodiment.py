@@ -9,6 +9,7 @@ from inspect_robots.scene import Scene
 from inspect_robots.types import OPERATOR_END, Action
 
 from conftest import FakeDriver, _build, _operator
+from inspect_robots_so101 import packing
 from inspect_robots_so101.config import SOArmConfig
 from inspect_robots_so101.embodiment import SOArmEmbodiment, _check_calibrated
 
@@ -35,7 +36,7 @@ def test_normalized_info_uses_normalized_state_and_limits() -> None:
 
 
 def test_reset_returns_observation_and_homes() -> None:
-    cfg = SOArmConfig(home_pose=(5.0,) * 6, max_relative_target=10.0)
+    cfg = SOArmConfig(home_pose=(5.0,) * 6, max_relative_target=10.0, home_speed=300.0)
     emb, drv, _ = _build(cfg)
     obs = emb.reset(Scene(id="s", instruction="reach"))
     assert set(obs.images) == {"front"}
@@ -69,6 +70,76 @@ def test_reset_interpolates_homing_when_far() -> None:
         )
     # Final command must land exactly on home_pose.
     assert commands[-1] == pytest.approx(list(home))
+
+
+def test_homing_speed_is_bounded_below_the_step_cap() -> None:
+    """A loose per-step cap must not set the homing speed (10 deg at 30 Hz is 300 deg/s)."""
+    cfg = SOArmConfig(home_pose=(90.0,) + (0.0,) * 5, max_relative_target=10.0)
+    emb, drv, sleeps = _build(cfg)
+    emb.reset(Scene(id="s", instruction="reach"))
+
+    path = np.vstack([np.zeros(6), *drv.commands])
+    assert np.abs(np.diff(path, axis=0)).max() * cfg.control_hz <= cfg.home_speed + 1e-9
+    assert sum(sleeps) == pytest.approx(90.0 / cfg.home_speed)
+    assert path[-1] == pytest.approx([90.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+
+
+def test_homing_step_cap_still_applies_when_tighter_than_home_speed() -> None:
+    cfg = SOArmConfig(home_pose=(6.0,) * 6, max_relative_target=0.5, home_speed=300.0)
+    emb, drv, _ = _build(cfg)
+    emb.reset(Scene(id="s", instruction="reach"))
+    assert len(drv.commands) == 12
+
+
+class LaggingDriver(FakeDriver):
+    """SO follower whose joints close a fraction of the remaining error per command.
+
+    Goals are truncated relative to the measured pose, as LeRobot does with
+    ``max_relative_target``. ``gain=0.3`` gives about 90 deg/s at a 10 degree
+    error and 30 Hz, close to an STS3215 at LeRobot's default gains.
+    """
+
+    def __init__(self, cap: float, gain: np.ndarray | float = 0.3) -> None:
+        super().__init__()
+        self._cap = cap
+        self._gain = gain
+
+    def send_action(self, action: dict[str, float]) -> dict[str, float]:
+        wanted = packing.from_obs_dict(action)
+        accepted = self.state + np.clip(wanted - self.state, -self._cap, self._cap)
+        self.commands.append(accepted)
+        self.state = self.state + self._gain * (accepted - self.state)
+        return packing.to_action_dict(accepted)
+
+
+def test_homing_reaches_home_on_a_lagging_arm() -> None:
+    cfg = SOArmConfig(home_pose=(60.0,) + (0.0,) * 5, max_relative_target=10.0)
+    emb, drv, _ = _build(cfg, driver=LaggingDriver(cap=10.0))
+    emb.reset(Scene(id="s", instruction="reach"))
+    assert drv.commands[-1][0] == pytest.approx(60.0)
+    assert drv.state[0] == pytest.approx(60.0, abs=3.0)
+
+
+def test_homing_raises_when_the_arm_cannot_keep_up() -> None:
+    cfg = SOArmConfig(home_pose=(60.0,) + (0.0,) * 5, max_relative_target=10.0, home_speed=300.0)
+    emb, _, _ = _build(cfg, driver=LaggingDriver(cap=10.0))
+    with pytest.raises(RuntimeError, match="shoulder_pan is still more than"):
+        emb.reset(Scene(id="s", instruction="reach"))
+
+
+def test_homing_ignores_a_gripper_that_cannot_close() -> None:
+    cfg = SOArmConfig(home_pose=(0.0,) * 5 + (60.0,), max_relative_target=10.0)
+    stuck_gripper = np.array([0.3] * 5 + [0.0])
+    emb, drv, _ = _build(cfg, driver=LaggingDriver(cap=10.0, gain=stuck_gripper))
+    emb.reset(Scene(id="s", instruction="reach"))
+    assert drv.state[5] == 0.0
+
+
+def test_homing_without_pacing_uses_only_the_step_cap() -> None:
+    cfg = SOArmConfig(home_pose=(6.0,) * 6, max_relative_target=2.0, control_hz=0.0)
+    emb, drv, _ = _build(cfg)
+    emb.reset(Scene(id="s", instruction="reach"))
+    assert len(drv.commands) == 3
 
 
 def test_reset_homing_raises_on_non_finite_observation() -> None:

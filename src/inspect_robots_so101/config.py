@@ -82,6 +82,10 @@ class SOArmConfig(_FromKwargs):
     joint_low: tuple[float, ...] = _DEGREE_LOW
     joint_high: tuple[float, ...] = _DEGREE_HIGH
     home_pose: tuple[float, ...] | None = None
+    # Homing speed in native units per second (degrees/s for the arm joints when
+    # use_degrees=True). Keep it well below what the servos can follow: a joint that
+    # lags by more than max_relative_target has its goals truncated and stops short.
+    home_speed: float = 30.0
     joints_are_delta: bool = False
     use_degrees: bool = True
     max_relative_target: float | None = None
@@ -136,6 +140,8 @@ class SOArmConfig(_FromKwargs):
                 "jump to the home pose; set SOArmConfig.max_relative_target (native "
                 "motor units per step) to slew-limit it, or unset home_pose"
             )
+        if not math.isfinite(self.home_speed) or self.home_speed <= 0:
+            raise ValueError(f"home_speed must be positive and finite, got {self.home_speed}")
         if self.settle_tolerance is not None and (
             not np.isfinite(self.settle_tolerance) or self.settle_tolerance <= 0
         ):

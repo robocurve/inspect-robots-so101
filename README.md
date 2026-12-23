@@ -183,10 +183,13 @@ raises `EmbodimentFault` with instructions to use a real TTY or inject
   state keys, not units, so it will not flag different values across components
   or unit mismatches with third-party counterparts. Verify units when mixing
   stacks.
-- **Homing is slew-limited or refused.** `home_pose` sends a single absolute
-  command, so the config requires `max_relative_target` (LeRobot's per-step slew
-  limit) whenever `home_pose` is set. Otherwise the arm would slam to home at
-  full speed from wherever it happens to be.
+- **Homing is speed-limited, and refused if it falls short.** `reset()` interpolates
+  from the current pose to `home_pose` at `home_speed` (default 30 native units per
+  second, so degrees per second for the arm joints in degree mode). It also requires
+  `max_relative_target` (LeRobot's per-step slew limit), which caps how far a goal may
+  lead the measured position. If an arm joint is still further than that from home at
+  the end, `reset()` raises instead of starting the trial from the wrong pose. The path
+  is a straight line in joint space and is not checked for table or self collisions.
 - **Absolute vs. delta joints: verify first.** Actions are treated as absolute
   joint targets by default. If your checkpoint emits deltas, set
   `SOArmConfig(joints_are_delta=True)` (the embodiment converts to absolute
@@ -197,7 +200,8 @@ raises `EmbodimentFault` with instructions to use a real TTY or inject
 
 `SOArmConfig`: `port`, `robot_type`, `robot_id`, `calibration_dir`, `cameras`,
 `camera_configs`, `control_hz`, `cam_height/width`, `joint_low/high`,
-`home_pose` (requires `max_relative_target`), `joints_are_delta`, `use_degrees`
+`home_pose` (requires `max_relative_target`), `home_speed` (default `30.0`),
+`joints_are_delta`, `use_degrees`
 (defaults to `True`), `max_relative_target`, `disable_torque_on_disconnect`,
 `settle_tolerance` (default `None`), `settle_timeout_s` (default `1.0`),
 `settle_timeout_budget` (default `20`).
