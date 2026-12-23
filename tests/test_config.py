@@ -135,6 +135,12 @@ def test_soarm_rejects_invalid_max_relative_target() -> None:
         SOArmConfig(max_relative_target=float("inf"))
 
 
+@pytest.mark.parametrize("speed", [0.0, -5.0, float("nan"), float("inf")])
+def test_soarm_rejects_invalid_home_speed(speed: float) -> None:
+    with pytest.raises(ValueError, match="home_speed must be positive and finite"):
+        SOArmConfig(home_speed=speed)
+
+
 def test_soarm_rejects_unknown_robot_type() -> None:
     with pytest.raises(ValueError, match="robot_type must be one of"):
         SOArmConfig(robot_type="xarm7")

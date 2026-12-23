@@ -61,6 +61,10 @@ _SETTLE_POLL_S = 0.01
 #: closing on an object may never reach its target.
 _ARM_SLOTS = np.arange(packing.NUM_JOINTS, dtype=np.intp)
 
+#: Slack when comparing the final homing goal with the one the driver accepted.
+#: LeRobot returns an untruncated goal through ``present + (goal - present)``.
+_HOME_TRUNCATION_TOL = 1e-6
+
 
 @runtime_checkable
 class SOArmDriver(Protocol):
@@ -259,7 +263,7 @@ class SOArmEmbodiment:
         return self._driver
 
     def _home(self) -> None:
-        """Drive to home_pose, interpolating in bounded steps of max_relative_target.
+        """Drive to home_pose at home_speed, or raise if the arm falls too far behind.
 
         Open-loop design: the trajectory is computed from a single initial
         observation and advanced in closed-form, so a physically stalled joint
@@ -292,12 +296,14 @@ class SOArmEmbodiment:
         # Reset the pace clock so the very first homing step is paced like the rest.
         self._t_last = self._clock()
 
-        max_dist = float(np.max(np.abs(target - current)))
-        if max_dist <= step_limit:
-            self._send(target)
-            self._pace()
-            return
+        # Stepping by max_relative_target every tick outruns the servos: the driver
+        # truncates each goal relative to the lagging arm, and the loop ends while
+        # the arm is still far from home. Without pacing there is no time base, so
+        # only the per-step cap applies.
+        if self._cfg.control_hz > 0:
+            step_limit = min(step_limit, self._cfg.home_speed / self._cfg.control_hz)
 
+        max_dist = float(np.max(np.abs(target - current)))
         n_steps = int(np.ceil(max_dist / step_limit))
         for _ in range(n_steps - 1):
             diff = target - current
@@ -305,8 +311,20 @@ class SOArmEmbodiment:
             current = current + step_delta
             self._send(current)
             self._pace()
-        self._send(target)
+        accepted = self._send(target)
         self._pace()
+
+        # A truncated final goal means the arm is still more than max_relative_target
+        # away and will stop short, so the trial would start from the wrong pose. The
+        # gripper is exempt: closed on an object it may never reach its target.
+        short = np.abs(target - accepted)[_ARM_SLOTS]
+        if np.any(short > _HOME_TRUNCATION_TOL):
+            worst = int(np.argmax(short))
+            raise RuntimeError(
+                f"homing did not reach home_pose: {packing.MOTORS[worst]} is still more than "
+                f"max_relative_target ({self._cfg.max_relative_target}) away. The joint is "
+                f"blocked, or home_speed ({self._cfg.home_speed}) is faster than it can follow"
+            )
 
     def _send(self, cmd: Vec) -> Vec:
         """Clamp, command the motors, and return the action the driver accepted."""
